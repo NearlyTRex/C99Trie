@@ -12,4 +12,4 @@ check: tests
 	./tests
 
 clean:
-	rm -f tests
+	rm -rf tests tests.dSYM
