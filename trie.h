@@ -53,7 +53,8 @@ int trie_insert(struct trie *, const char *key, void *data);
 /**
  * Replace data associated with KEY using a replacer function. The
  * replacer function gets the key, the original data (NULL if none)
- * and ARG. Its return value is inserted into the trie.
+ * and ARG. Its return value is inserted into the trie. The replacer
+ * must not itself modify the trie.
  * @return 0 on success
  */
 int trie_replace(struct trie *, const char *key, trie_replacer f, void *arg);
@@ -62,7 +63,8 @@ int trie_replace(struct trie *, const char *key, trie_replacer f, void *arg);
  * Visit in lexicographical order each key that matches the prefix. An
  * empty prefix visits every key in the trie. The visitor must accept
  * three arguments: the key, the data, and ARG. Iteration is aborted
- * (with success) if visitor returns non-zero.
+ * (with success) if visitor returns non-zero. The visitor must not
+ * insert new keys into the trie, nor prune it.
  * @return 0 on success
  */
 int trie_visit(struct trie *, const char *prefix, trie_visitor v, void *arg);
@@ -75,7 +77,8 @@ int trie_prune(struct trie *);
 
 /**
  * Count the number of entries with a given prefix. An empty prefix
- * counts the entire trie.
+ * counts the entire trie. The count may be short if memory runs out,
+ * which only trie_visit() can report.
  * @return the number of entries matching PREFIX
  */
 size_t trie_count(struct trie *, const char *prefix);
@@ -123,7 +126,6 @@ int trie_it_error(struct trie_it *);
 
 /**
  * Destroys the iterator.
- * @return 0 on success
  */
 void trie_it_free(struct trie_it *);
 
