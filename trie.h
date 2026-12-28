@@ -31,8 +31,8 @@ typedef void *(*trie_replacer)(const char *key, void *current, void *arg);
 struct trie *trie_create(void);
 
 /**
- * Destroys a trie created by trie_create().
- * @return 0 on success
+ * Destroys a trie created by trie_create(). This never fails.
+ * @return 0
  */
 int trie_free(struct trie *);
 

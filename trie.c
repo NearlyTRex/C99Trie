@@ -96,21 +96,22 @@ trie_create(void)
 int
 trie_free(struct trie *trie)
 {
-    struct stack stack, *s = &stack;
-    if (stack_init(s) != 0)
-        return 1;
-    stack_push(s, trie); /* first push always successful */
-    while (s->fill > 0) {
-        struct stack_node *node = stack_peek(s);
-        if (node->i < node->trie->nchildren) {
-            int i = node->i++;
-            if (stack_push(s, node->trie->children[i].trie) != 0)
-                return 1;
+    /* Unlike other traversals, this must not fail partway, so it does not
+     * allocate a stack. Instead the data field, no longer needed, links
+     * each node on the current path to its parent.
+     */
+    trie->data = 0;
+    while (trie) {
+        if (trie->nchildren) {
+            struct trie *child = trie->children[--trie->nchildren].trie;
+            child->data = trie;
+            trie = child;
         } else {
-            free(stack_pop(s));
+            struct trie *parent = trie->data;
+            free(trie);
+            trie = parent;
         }
     }
-    stack_free(s);
     return 0;
 }
 
