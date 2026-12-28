@@ -401,7 +401,7 @@ trie_prune(struct trie *trie)
         int i = node->i++;
         if (i < node->trie->nchildren) {
             if (stack_push(s, node->trie->children[i].trie) != 0)
-                return 0;
+                return -1;
         } else {
             struct trie *t = stack_pop(s);
             for (int i = 0; i < t->nchildren; i++) {
@@ -414,7 +414,7 @@ trie_prune(struct trie *trie)
         }
     }
     stack_free(s);
-    return 1;
+    return 0;
 }
 
 size_t
