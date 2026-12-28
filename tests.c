@@ -70,7 +70,27 @@ check_order(const char *key, void *value, void *arg)
     return 0;
 }
 
-/* Check that an iterator visits exactly the keys matching its prefix. */
+struct expect {
+    const char *const *keys;
+    int count, seen;
+    int limit; /* abort after this many keys */
+};
+
+static int
+check_expect(const char *key, void *value, void *arg)
+{
+    struct expect *e = arg;
+    if (e->seen == e->count)
+        die("FAIL: visitor given too many keys");
+    const char *expect = e->keys[e->seen++];
+    if (strcmp(key, expect))
+        die("FAIL: visitor given wrong key");
+    if (value != expect)
+        die("FAIL: visitor given wrong data");
+    return e->seen == e->limit;
+}
+
+/* Check that exactly the keys matching a prefix are visited and counted. */
 static void
 check_prefix(void)
 {
@@ -112,13 +132,148 @@ check_prefix(void)
             if (trie_it_data(it) != expect)
                 die("FAIL: wrong data from prefix iterator");
         }
+        if (trie_it_next(it))
+            die("FAIL: finished iterator advanced");
         if (trie_it_error(it))
             die("out of memory");
         if (n != tests[i].count)
             die("FAIL: iterator missed keys");
         trie_it_free(it);
+
+        struct expect e = {keys + tests[i].first, tests[i].count, 0, -1};
+        if (trie_visit(t, tests[i].prefix, check_expect, &e))
+            die("out of memory");
+        if (e.seen != tests[i].count)
+            die("FAIL: visitor missed keys");
+        if (trie_count(t, tests[i].prefix) != (size_t)tests[i].count)
+            die("FAIL: wrong count");
     }
 
+    /* Aborting a visit is not an error. */
+    struct expect e = {keys, nkeys, 0, 2};
+    if (trie_visit(t, "", check_expect, &e))
+        die("FAIL: aborted visit reported an error");
+    if (e.seen != 2)
+        die("FAIL: visit did not abort");
+
+    /* The iterator reports whether it reached another key. */
+    struct trie_it *it = trie_it_create(t, "xy");
+    if (!it)
+        die("out of memory");
+    if (trie_it_next(it))
+        die("FAIL: iterator advanced past last key");
+    trie_it_free(it);
+    it = trie_it_create(t, "abc");
+    if (!it)
+        die("out of memory");
+    if (!trie_it_next(it))
+        die("FAIL: iterator did not advance");
+    trie_it_free(it);
+
+    if (trie_free(t))
+        die("FAIL: trie_free() failed");
+}
+
+struct replace {
+    const char *key;
+    void *current, *replacement;
+    int calls;
+};
+
+static void *
+check_replacer(const char *key, void *current, void *arg)
+{
+    struct replace *r = arg;
+    r->calls++;
+    if (strcmp(key, r->key))
+        die("FAIL: replacer given wrong key");
+    if (current != r->current)
+        die("FAIL: replacer given wrong data");
+    return r->replacement;
+}
+
+/* Check search, replacement, and removal, including of the empty key. */
+static void
+check_replace(void)
+{
+    static const char *const keys[] = {"", "a", "abc"};
+    static const char *const misses[] = {"ab", "abcd", "abx", "b"};
+    char v1[1], v2[1];
+
+    struct trie *t = trie_create();
+    if (!t)
+        die("out of memory");
+    for (int i = 0; i < (int)(sizeof(keys) / sizeof(*keys)); i++) {
+        void *steps[] = {0, v1, v2, 0};
+        if (trie_search(t, keys[i]))
+            die("FAIL: found a key never inserted");
+        for (int j = 0; j < 3; j++) {
+            struct replace r = {keys[i], steps[j], steps[j + 1], 0};
+            if (trie_replace(t, keys[i], check_replacer, &r))
+                die("out of memory");
+            if (r.calls != 1)
+                die("FAIL: replacer not called exactly once");
+            if (trie_search(t, keys[i]) != steps[j + 1])
+                die("FAIL: replacement not stored");
+        }
+        if (trie_insert(t, keys[i], v1))
+            die("out of memory");
+    }
+    for (int i = 0; i < (int)(sizeof(misses) / sizeof(*misses)); i++)
+        if (trie_search(t, misses[i]))
+            die("FAIL: found a key never inserted");
+    if (trie_count(t, "") != sizeof(keys) / sizeof(*keys))
+        die("FAIL: wrong count");
+    trie_free(t);
+}
+
+/* Check that pruning releases unused branches and nothing else. */
+static void
+check_prune(void)
+{
+    char value[1];
+    char deep[1024]; /* deep enough to grow the internal stack */
+    memset(deep, 'x', sizeof(deep) - 1);
+    deep[sizeof(deep) - 1] = 0;
+
+    struct trie *t = trie_create();
+    if (!t)
+        die("out of memory");
+    if (trie_insert(t, "ab", value))
+        die("out of memory");
+    size_t before = trie_size(t);
+
+    /* The last two are siblings, so are pruned from the same node. */
+    const char *const extra[] = {"abcd", deep, "y"};
+    int nextra = sizeof(extra) / sizeof(*extra);
+    for (int i = 0; i < nextra; i++)
+        if (trie_insert(t, extra[i], value))
+            die("out of memory");
+    size_t full = trie_size(t);
+    if (trie_prune(t))
+        die("FAIL: trie_prune() failed");
+    if (trie_size(t) != full)
+        die("FAIL: trie_prune() removed a live branch");
+
+    for (int i = 0; i < nextra; i++)
+        if (trie_insert(t, extra[i], 0))
+            die("out of memory");
+    if (trie_prune(t))
+        die("FAIL: trie_prune() failed");
+    size_t after = trie_size(t);
+    if (after != before) /* no node needed to grow above */
+        die("FAIL: trie_prune() kept an unused branch");
+    if (trie_search(t, "ab") != value || trie_count(t, "") != 1)
+        die("FAIL: trie_prune() removed live key");
+
+    /* Pruned branches can be inserted again. */
+    if (trie_insert(t, "abcd", value))
+        die("out of memory");
+    if (trie_search(t, "abcd") != value || trie_count(t, "ab") != 2)
+        die("FAIL: missing key after trie_prune()");
+
+    if (trie_insert(t, deep, value))
+        die("out of memory");
     trie_free(t);
 }
 
@@ -127,8 +282,12 @@ main(void)
 {
     uint64_t rng = 0xabf4206f849fdf21;
     struct trie *t = trie_create();
+    if (!t)
+        die("out of memory");
 
     check_prefix();
+    check_replace();
+    check_prune();
 
     for (int i = 0; i < 1 << EXP_TOTAL; i++) {
         long count = (1L << EXP_WORDS) + pcg32(&rng) % (1L << EXP_WORDS);
@@ -160,6 +319,8 @@ main(void)
         /* Check that keys are sorted (iterator) */
         prev = 0;
         struct trie_it *it = trie_it_create(t, "");
+        if (!it)
+            die("out of memory");
         for (; !trie_it_done(it); trie_it_next(it)) {
             const char *key = trie_it_key(it);
             if (prev && strcmp(prev, key) >= 0)
@@ -201,7 +362,8 @@ main(void)
             snprintf(tmpkey, sizeof(tmpkey), "%llx", v);
             if (trie_insert(t, tmpkey, tmpkey))
                 die("out of memory");
-            trie_prune(t);
+            if (trie_prune(t))
+                die("FAIL: trie_prune() failed");
             if (trie_search(t, tmpkey) != tmpkey)
                 die("FAIL: trie_prune() removed live key");
             trie_insert(t, tmpkey, 0); /* Cleanup */
