@@ -462,7 +462,11 @@ trie_it_create(struct trie *trie, const char *prefix)
         free(it);
         return 0;
     }
-    stack_push(&it->stack, trie); /* first push always successful */
+    struct trie *start;
+    struct trieptr *ptr;
+    size_t depth = binary_search(trie, &start, &ptr, (unsigned char *)prefix);
+    if (!prefix[depth])
+        stack_push(&it->stack, start); /* first push always successful */
     it->data = 0;
     it->error = 0;
     trie_it_next(it);

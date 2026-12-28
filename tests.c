@@ -70,11 +70,65 @@ check_order(const char *key, void *value, void *arg)
     return 0;
 }
 
+/* Check that an iterator visits exactly the keys matching its prefix. */
+static void
+check_prefix(void)
+{
+    static const char *const keys[] = {"ab", "abc", "abcd", "abd", "b", "xyz"};
+    static const struct {
+        const char *prefix;
+        int first, count; /* expected range in keys[] */
+    } tests[] = {
+        {"",      0, 6},
+        {"a",     0, 4},
+        {"ab",    0, 4}, /* prefix is itself a key */
+        {"abc",   1, 2},
+        {"xyz",   5, 1}, /* leaf */
+        {"abx",   0, 0}, /* diverges partway */
+        {"xyzz",  0, 0}, /* extends past a leaf */
+        {"q",     0, 0},
+    };
+    int nkeys = sizeof(keys) / sizeof(*keys);
+    int ntests = sizeof(tests) / sizeof(*tests);
+
+    struct trie *t = trie_create();
+    if (!t)
+        die("out of memory");
+    for (int i = 0; i < nkeys; i++)
+        if (trie_insert(t, keys[i], (void *)keys[i]))
+            die("out of memory");
+
+    for (int i = 0; i < ntests; i++) {
+        int n = 0;
+        struct trie_it *it = trie_it_create(t, tests[i].prefix);
+        if (!it)
+            die("out of memory");
+        for (; !trie_it_done(it); trie_it_next(it), n++) {
+            if (n == tests[i].count)
+                die("FAIL: iterator visited too many keys");
+            const char *expect = keys[tests[i].first + n];
+            if (strcmp(trie_it_key(it), expect))
+                die("FAIL: wrong key from prefix iterator");
+            if (trie_it_data(it) != expect)
+                die("FAIL: wrong data from prefix iterator");
+        }
+        if (trie_it_error(it))
+            die("out of memory");
+        if (n != tests[i].count)
+            die("FAIL: iterator missed keys");
+        trie_it_free(it);
+    }
+
+    trie_free(t);
+}
+
 int
 main(void)
 {
     uint64_t rng = 0xabf4206f849fdf21;
     struct trie *t = trie_create();
+
+    check_prefix();
 
     for (int i = 0; i < 1 << EXP_TOTAL; i++) {
         long count = (1L << EXP_WORDS) + pcg32(&rng) % (1L << EXP_WORDS);
